@@ -1,0 +1,193 @@
+{
+  "name": "crown-video-maker",
+  "version": "1.0.0",
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "@ffmpeg/ffmpeg": "^0.12.6"
+  },
+  "devDependencies": {
+    "vite": "^5.0.0",
+    "@vitejs/plugin-react": "^4.0.0"
+  }
+}import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+
+export default defineConfig({
+  plugins: [react()]
+});<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+</head>
+<body style="margin:0;background:black;">
+  <div id="root"></div>
+  <script type="module" src="/src/main.jsx"></script>
+</body>
+</html>import React from "react";
+import ReactDOM from "react-dom/client";
+import App from "./App";
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);import React, { useState } from "react";
+import { createFFmpeg } from "@ffmpeg/ffmpeg";
+
+const ffmpeg = createFFmpeg({ log: true });
+
+const templates = [
+  { name: "🔥 Cinematic", style: "dark" },
+  { name: "💖 Love", style: "warm" },
+  { name: "⚡ Action", style: "intense" }
+];
+
+const musicLibrary = {
+  cinematic: "/music/cinematic.mp3",
+  love: "/music/love.mp3",
+  action: "/music/action.mp3"
+};
+
+export default function App() {
+  const [script, setScript] = useState("");
+  const [scenes, setScenes] = useState([]);
+  const [video, setVideo] = useState(null);
+  const [template, setTemplate] = useState(null);
+
+  const getMusic = () => {
+    if (!template) return musicLibrary.cinematic;
+    if (template.name.includes("Love")) return musicLibrary.love;
+    if (template.name.includes("Action")) return musicLibrary.action;
+    return musicLibrary.cinematic;
+  };
+
+  // 🎤 Voice (REAL, no API)
+  const speakScene = (text) => {
+    const utter = new SpeechSynthesisUtterance(text);
+    speechSynthesis.speak(utter);
+  };
+
+  // 🎨 Fake cinematic visuals (no AI needed)
+  const generateScenes = () => {
+    const parts = script.split(".").filter(Boolean);
+
+    const generated = parts.map((p, i) => ({
+      id: i,
+      text: p,
+      image: `https://picsum.photos/seed/${p}/800/500`
+    }));
+
+    setScenes(generated);
+  };
+
+  // 🎞️ Export video
+  const exportVideo = async () => {
+    await ffmpeg.load();
+
+    for (let i = 0; i < scenes.length; i++) {
+      const res = await fetch(scenes[i].image);
+      const data = await res.arrayBuffer();
+      ffmpeg.FS("writeFile", `scene${i}.png`, new Uint8Array(data));
+    }
+
+    let subs = "";
+    scenes.forEach((s, i) => {
+      subs += `${i + 1}\n00:00:${i}0,000 --> 00:00:${i}5,000\n${s.text}\n\n`;
+    });
+
+    ffmpeg.FS("writeFile", "subs.srt", new TextEncoder().encode(subs));
+
+    const musicRes = await fetch(getMusic());
+    const musicData = await musicRes.arrayBuffer();
+    ffmpeg.FS("writeFile", "music.mp3", new Uint8Array(musicData));
+
+    await ffmpeg.run(
+      "-framerate", "2",
+      "-i", "scene%d.png",
+      "-i", "music.mp3",
+      "-vf", "subtitles=subs.srt",
+      "-preset", "ultrafast",
+      "-crf", "28",
+      "-shortest",
+      "output.mp4"
+    );
+
+    const data = ffmpeg.FS("readFile", "output.mp4");
+    const url = URL.createObjectURL(
+      new Blob([data.buffer], { type: "video/mp4" })
+    );
+
+    setVideo(url);
+  };
+
+  return (
+    <div style={{ padding: 20, color: "white" }}>
+      <h2>🎬 Crown Video Maker (No Token)</h2>
+
+      {templates.map((t, i) => (
+        <button key={i} onClick={() => setTemplate(t)}>
+          {t.name}
+        </button>
+      ))}
+
+      <textarea
+        value={script}
+        onChange={(e) => setScript(e.target.value)}
+        placeholder="Write your story..."
+      />
+
+      <button onClick={generateScenes}>Generate Scenes</button>
+      <button onClick={exportVideo}>Export Video</button>
+
+      <h3>🎞️ Timeline</h3>
+      {scenes.map((s) => (
+        <div key={s.id} style={{ border: "1px solid gray", margin: 5 }}>
+          Scene {s.id + 1}
+          <button onClick={() => speakScene(s.text)}>🔊</button>
+        </div>
+      ))}
+
+      {scenes.map((s) => (
+        <div key={s.id}>
+          <img src={s.image} style={{ width: "100%" }} />
+          <p>{s.text}</p>
+        </div>
+      ))}
+
+      {video && <video src={video} controls style={{ width: "100%" }} />}
+    </div>
+  );
+}name: Build APK
+
+on:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v3
+
+      - uses: actions/setup-node@v3
+        with:
+          node-version: 18
+
+      - run: npm install
+      - run: npm run build
+
+      - run: npm install @capacitor/core @capacitor/cli
+
+      - run: npx cap init crown.video CrownVideo --web-dir=dist
+      - run: npx cap add android
+
+      - run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - uses: actions/upload-artifact@v3
+        with:
+          name: crown-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
